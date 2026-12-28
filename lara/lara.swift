@@ -28,6 +28,10 @@ struct lara: App {
     @State private var selectedtab: taboptions = .applying
     
     init() {
+        if CommandLine.arguments.contains("--root-child") {
+            RootProofBridge.runRootChildAndExit()
+            Darwin._exit(0)
+        }
         #if DEBUG
         weonadebugbuild_pjbweouttahereexclamationmark = true
         #endif

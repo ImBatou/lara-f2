@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var showSettings: Bool = false
     @State private var dlingkcache: Bool = false
     @State private var fetchingProfile: Bool = false
+    @State private var rootProofRunning: Bool = false
+    @State private var rootProofSummary: String = ""
     
     init() {
         globallogger.capture()
@@ -28,6 +30,7 @@ struct ContentView: View {
             List {
                 AlertsSection
                 KRWSection
+                RootProofSection
                 RCSection
                 ActionsSection
                 DebugSection
@@ -352,6 +355,97 @@ struct ContentView: View {
         }
     }
     
+    private var RootProofSection: some View {
+        Section(header: HeaderLabel(text: "Root Proof (launchd posix_spawn)", icon: "crown")) {
+            Button("Test launchd RemoteCall Only (no spawn)") {
+                self.startLaunchdProbe()
+            }
+            .disabled(rootProofRunning)
+            Button(rootProofRunning ? "Running Root Proof..." : "Run Root Proof (uid 0)") {
+                self.startRootProofFlow()
+            }
+            .disabled(rootProofRunning)
+            if !rootProofSummary.isEmpty {
+                Text(rootProofSummary)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+        } footer: {
+            Text("Per-boot only, no jailbreak. Runs KRW + SBX escape if needed, then RemoteCall into launchd and posix_spawn of our own signed binary with --root-child. SPTM/PAC/CoreTrust untouched.")
+        }
+    }
+
+    private func startLaunchdProbe() {
+        guard !rootProofRunning else { return }
+        rootProofRunning = true
+        rootProofSummary = "Testing RemoteCall into launchd (no posix_spawn)..."
+        if mgr.dsready {
+            runProbeBridge()
+        } else {
+            mgr.run { ok in
+                if ok {
+                    self.runProbeBridge()
+                } else {
+                    self.rootProofRunning = false
+                    self.rootProofSummary = "Run Exploit failed — check lara.log"
+                }
+            }
+        }
+    }
+
+    private func runProbeBridge() {
+        RootProofBridge.testLaunchdOnly { ok, summary in
+            self.rootProofRunning = false
+            self.rootProofSummary = (ok ? "LAUNCHD RC OK\n" : "LAUNCHD RC FAILED\n") + summary
+            print("[rootproof-probe-ui] ok=\(ok) \(summary)")
+            fflush(stdout)
+        }
+    }
+
+    private func startRootProofFlow() {
+        guard !rootProofRunning else { return }
+        rootProofRunning = true
+        rootProofSummary = "Step 1/3: Kernel R/W (ds_run)..."
+        if mgr.dsready && mgr.hasOffsets {
+            self.rootStepSBX()
+        } else {
+            mgr.run { ok in
+                if ok {
+                    self.rootStepSBX()
+                } else {
+                    self.rootProofRunning = false
+                    self.rootProofSummary = "Run Exploit failed — check lara.log"
+                }
+            }
+        }
+    }
+
+    private func rootStepSBX() {
+        rootProofSummary = "Step 2/3: Sandbox escape..."
+        if mgr.sbxready {
+            self.runObjCRootProof()
+        } else {
+            mgr.sbxescape { ok in
+                if ok {
+                    self.runObjCRootProof()
+                } else {
+                    self.rootProofRunning = false
+                    self.rootProofSummary = "SBX escape failed — check lara.log"
+                }
+            }
+        }
+    }
+
+    private func runObjCRootProof() {
+        rootProofSummary = "Step 3/3: RemoteCall into launchd + posix_spawn..."
+        RootProofBridge.runLaunchdRootProof { ok, summary in
+            self.rootProofRunning = false
+            self.rootProofSummary = (ok ? "ROOT PROOF PASSED\n" : "ROOT PROOF FAILED\n") + summary
+            print("[rootproof-ui] ok=\(ok)\n\(summary)")
+            fflush(stdout)
+        }
+    }
+
     private var ActionsSection: some View {
         Section(header: HeaderLabel(text: "Actions", icon: "wrench.and.screwdriver")) {
             Button("Respring", action: {
